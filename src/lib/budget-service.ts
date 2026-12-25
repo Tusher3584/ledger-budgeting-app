@@ -403,3 +403,175 @@ export async function deleteEntry(
 
   if (error) throw new Error(error.message);
 }
+
+export interface BulkEntryInput {
+  type: EntryType;
+  name: string;
+  amount: number;
+}
+
+export interface TargetPeriod {
+  month: number;
+  year: number;
+}
+
+export interface BulkAddResult {
+  monthsCreated: number;
+  monthsAffected: number;
+  entriesAdded: number;
+}
+
+export async function addEntriesToMonths(
+  mode: StorageMode,
+  userId: string,
+  items: BulkEntryInput[],
+  periods: TargetPeriod[]
+): Promise<BulkAddResult> {
+  if (items.length === 0 || periods.length === 0) {
+    return { monthsCreated: 0, monthsAffected: 0, entriesAdded: 0 };
+  }
+
+  // Deduplicate periods by year-month key
+  const uniquePeriodsMap = new Map<string, TargetPeriod>();
+  for (const p of periods) {
+    uniquePeriodsMap.set(`${p.year}-${p.month}`, p);
+  }
+  const uniquePeriods = Array.from(uniquePeriodsMap.values());
+
+  if (mode === "local-preview") {
+    const existingMonths = readLocalMonths();
+    const monthByKey = new Map<string, BudgetMonth>();
+    for (const m of existingMonths) {
+      monthByKey.set(`${m.year}-${m.month}`, m);
+    }
+
+    const now = new Date().toISOString();
+    const createdMonths: BudgetMonth[] = [];
+    const targetMonthIds: string[] = [];
+
+    for (const p of uniquePeriods) {
+      const key = `${p.year}-${p.month}`;
+      let found = monthByKey.get(key);
+      if (!found) {
+        found = {
+          id: generateLocalId(),
+          user_id: userId,
+          year: p.year,
+          month: p.month,
+          created_at: now,
+          updated_at: now,
+        };
+        createdMonths.push(found);
+        monthByKey.set(key, found);
+      }
+      targetMonthIds.push(found.id);
+    }
+
+    if (createdMonths.length > 0) {
+      writeLocalMonths([...existingMonths, ...createdMonths]);
+    }
+
+    const existingEntries = readLocalEntries();
+    const newEntries: BudgetEntry[] = [];
+    for (const monthId of targetMonthIds) {
+      for (const item of items) {
+        newEntries.push({
+          id: generateLocalId(),
+          month_id: monthId,
+          user_id: userId,
+          type: item.type,
+          name: item.name,
+          amount: item.amount,
+          created_at: now,
+          updated_at: now,
+        });
+      }
+    }
+
+    writeLocalEntries([...existingEntries, ...newEntries]);
+
+    return {
+      monthsCreated: createdMonths.length,
+      monthsAffected: targetMonthIds.length,
+      entriesAdded: newEntries.length,
+    };
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { data: existingData, error: fetchError } = await supabase
+    .from("months")
+    .select("*")
+    .eq("user_id", userId);
+
+  if (fetchError) throw new Error(fetchError.message);
+
+  const monthByKey = new Map<string, BudgetMonth>();
+  for (const m of (existingData ?? []) as BudgetMonth[]) {
+    monthByKey.set(`${m.year}-${m.month}`, m);
+  }
+
+  const missingPeriods = uniquePeriods.filter(
+    (p) => !monthByKey.has(`${p.year}-${p.month}`)
+  );
+
+  let monthsCreated = 0;
+  if (missingPeriods.length > 0) {
+    const { data: insertedMonths, error: insertMonthError } = await supabase
+      .from("months")
+      .insert(
+        missingPeriods.map((p) => ({
+          user_id: userId,
+          year: p.year,
+          month: p.month,
+        }))
+      )
+      .select("*");
+
+    if (insertMonthError) throw new Error(insertMonthError.message);
+
+    for (const m of (insertedMonths ?? []) as BudgetMonth[]) {
+      monthByKey.set(`${m.year}-${m.month}`, m);
+      monthsCreated++;
+    }
+  }
+
+  const rowsToInsert: Array<{
+    month_id: string;
+    user_id: string;
+    type: EntryType;
+    name: string;
+    amount: number;
+  }> = [];
+
+  for (const p of uniquePeriods) {
+    const monthRecord = monthByKey.get(`${p.year}-${p.month}`);
+    if (!monthRecord) continue;
+    for (const item of items) {
+      rowsToInsert.push({
+        month_id: monthRecord.id,
+        user_id: userId,
+        type: item.type,
+        name: item.name,
+        amount: item.amount,
+      });
+    }
+  }
+
+  if (rowsToInsert.length > 0) {
+    const { error: insertEntriesError } = await supabase
+      .from("entries")
+      .insert(rowsToInsert);
+
+    if (insertEntriesError) throw new Error(insertEntriesError.message);
+  }
+
+  return {
+    monthsCreated,
+    monthsAffected: uniquePeriods.length,
+    entriesAdded: rowsToInsert.length,
+  };
+}

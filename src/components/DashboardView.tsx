@@ -10,17 +10,22 @@ import {
   Loader2,
   Pencil,
   Plus,
+  Repeat,
   Trash2,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { MonthModal } from "@/components/MonthModal";
+import { RepeatEntryModal } from "@/components/RepeatEntryModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
+  addEntriesToMonths,
   createMonth,
   deleteMonth,
   fetchMonthsWithTotals,
   updateMonth,
+  type BulkEntryInput,
+  type TargetPeriod,
 } from "@/lib/budget-service";
 import { formatMonthYear, formatTaka, isCurrentMonth } from "@/lib/format";
 import type { BudgetMonthWithTotals } from "@/types/budget";
@@ -35,6 +40,7 @@ export function DashboardView() {
   const [error, setError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [repeatOpen, setRepeatOpen] = useState(false);
   const [editingMonth, setEditingMonth] =
     useState<BudgetMonthWithTotals | null>(null);
   const [deletingMonth, setDeletingMonth] =
@@ -66,6 +72,22 @@ export function DashboardView() {
     setCreateOpen(false);
     showToast(`Created ${formatMonthYear(month, year)}`);
     router.push(`/month/${created.id}`);
+  };
+
+  const handleRepeatEntries = async (
+    items: BulkEntryInput[],
+    periods: TargetPeriod[]
+  ) => {
+    if (!userId) return;
+    const result = await addEntriesToMonths(storageMode, userId, items, periods);
+    setRepeatOpen(false);
+    const entryLabel = items.length === 1 ? `"${items[0].name}"` : `${items.length} entries`;
+    const monthLabel =
+      result.monthsAffected === 1
+        ? "1 month"
+        : `${result.monthsAffected} months`;
+    showToast(`Added ${entryLabel} to ${monthLabel}`);
+    await loadMonths();
   };
 
   const handleUpdateMonth = async (month: number, year: number) => {
@@ -145,14 +167,24 @@ export function DashboardView() {
             Create your first monthly budget to record income sources, track
             expenses, and see your remaining balance automatically.
           </p>
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99]"
-          >
-            <Plus className="h-4 w-4" />
-            Create New Month
-          </button>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[var(--accent)] px-5 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99]"
+            >
+              <Plus className="h-4 w-4" />
+              Create New Month
+            </button>
+            <button
+              type="button"
+              onClick={() => setRepeatOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
+            >
+              <Repeat className="h-4 w-4" />
+              Repeat Entry
+            </button>
+          </div>
         </section>
       ) : (
         <section>
@@ -166,14 +198,24 @@ export function DashboardView() {
                 recorded
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99] sm:py-2"
-            >
-              <Plus className="h-4 w-4" />
-              Create New Month
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRepeatOpen(true)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
+              >
+                <Repeat className="h-4 w-4" />
+                Repeat Entry
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99] sm:flex-none sm:py-2"
+              >
+                <Plus className="h-4 w-4" />
+                Create New Month
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -280,6 +322,13 @@ export function DashboardView() {
         existingMonths={months}
         onSubmit={handleCreateMonth}
         onClose={() => setCreateOpen(false)}
+      />
+
+      <RepeatEntryModal
+        open={repeatOpen}
+        existingMonths={months}
+        onSubmit={handleRepeatEntries}
+        onClose={() => setRepeatOpen(false)}
       />
 
       <MonthModal
