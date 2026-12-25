@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowUpRight,
+  BarChart3,
   CalendarPlus,
   CloudOff,
   Loader2,
@@ -17,6 +18,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { useToast } from "@/components/ToastProvider";
 import { MonthModal } from "@/components/MonthModal";
 import { RepeatEntryModal } from "@/components/RepeatEntryModal";
+import { SummaryModal } from "@/components/SummaryModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   addEntriesToMonths,
@@ -41,6 +43,7 @@ export function DashboardView() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [repeatOpen, setRepeatOpen] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [editingMonth, setEditingMonth] =
     useState<BudgetMonthWithTotals | null>(null);
   const [deletingMonth, setDeletingMonth] =
@@ -201,6 +204,14 @@ export function DashboardView() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => setSummaryOpen(true)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
+              >
+                <BarChart3 className="h-4 w-4" />
+                Summary
+              </button>
+              <button
+                type="button"
                 onClick={() => setRepeatOpen(true)}
                 className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
               >
@@ -210,7 +221,7 @@ export function DashboardView() {
               <button
                 type="button"
                 onClick={() => setCreateOpen(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99] sm:flex-none sm:py-2"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-text)] shadow-sm transition-all hover:bg-[var(--accent-hover)] active:scale-[0.99] sm:w-auto sm:py-2"
               >
                 <Plus className="h-4 w-4" />
                 Create New Month
@@ -329,6 +340,12 @@ export function DashboardView() {
         existingMonths={months}
         onSubmit={handleRepeatEntries}
         onClose={() => setRepeatOpen(false)}
+      />
+
+      <SummaryModal
+        open={summaryOpen}
+        months={months}
+        onClose={() => setSummaryOpen(false)}
       />
 
       <MonthModal
