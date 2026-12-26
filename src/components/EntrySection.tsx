@@ -12,13 +12,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { formatTaka, validateEntryInput } from "@/lib/format";
+import {
+  evaluateAmountExpression,
+  formatTaka,
+  hasMathOperator,
+  validateEntryInput,
+} from "@/lib/format";
 import type { BudgetEntry, EntryType } from "@/types/budget";
 
 interface EntrySectionProps {
   type: EntryType;
   entries: BudgetEntry[];
   total: number;
+  allowMathHint?: boolean;
   onAdd: (name: string, amount: number) => Promise<void>;
   onUpdate: (id: string, name: string, amount: number) => Promise<void>;
   onRequestDelete: (entry: BudgetEntry) => void;
@@ -28,6 +34,7 @@ export function EntrySection({
   type,
   entries,
   total,
+  allowMathHint = false,
   onAdd,
   onUpdate,
   onRequestDelete,
@@ -141,6 +148,13 @@ export function EntrySection({
     }
   };
 
+  const addPreview = hasMathOperator(newAmount)
+    ? evaluateAmountExpression(newAmount)
+    : null;
+  const editPreview = hasMathOperator(editAmount)
+    ? evaluateAmountExpression(editAmount)
+    : null;
+
   return (
     <section className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)]">
       {/* Section Header */}
@@ -237,16 +251,21 @@ export function EntrySection({
                 <input
                   id={`new-${type}-amount`}
                   type="text"
-                  inputMode="decimal"
+                  inputMode={allowMathHint ? "text" : "decimal"}
                   value={newAmount}
                   onChange={(e) => {
                     setNewAmount(e.target.value);
                     if (addError) setAddError(null);
                   }}
-                  placeholder="0"
+                  placeholder={allowMathHint ? "e.g. 100 + 200" : "0"}
                   className="tabular-nums w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] py-2 pr-3 pl-7 text-sm text-[var(--text)] placeholder:text-[var(--text-muted)] focus:border-[var(--border-strong)] focus:outline-none"
                 />
               </div>
+              {addPreview !== null && addPreview > 0 && (
+                <div className="tabular-nums mt-1 text-[11px] font-medium text-[var(--income)]">
+                  = {formatTaka(addPreview)}
+                </div>
+              )}
             </div>
           </div>
 
@@ -300,7 +319,14 @@ export function EntrySection({
             const isEditing = editingId === entry.id;
 
             if (isEditing) {
-              return (
+              const addPreview = hasMathOperator(newAmount)
+    ? evaluateAmountExpression(newAmount)
+    : null;
+  const editPreview = hasMathOperator(editAmount)
+    ? evaluateAmountExpression(editAmount)
+    : null;
+
+  return (
                 <li
                   key={entry.id}
                   className="bg-[var(--surface-subtle)]/60 p-3.5 sm:px-5"
@@ -332,16 +358,28 @@ export function EntrySection({
                           </span>
                           <input
                             type="text"
-                            inputMode="decimal"
+                            inputMode="text"
                             aria-label="Amount"
                             value={editAmount}
                             onChange={(e) => {
                               setEditAmount(e.target.value);
                               if (editError) setEditError(null);
                             }}
+                            placeholder="e.g. 100 + 200"
                             className="tabular-nums w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1.5 pr-3 pl-6 text-sm text-[var(--text)] focus:border-[var(--border-strong)] focus:outline-none"
                           />
                         </div>
+                        {editPreview !== null && editPreview > 0 ? (
+                          <div className="tabular-nums mt-1 text-[11px] font-medium text-[var(--income)]">
+                            = {formatTaka(editPreview)}
+                          </div>
+                        ) : (
+                          allowMathHint && (
+                            <div className="mt-1 text-[10px] text-[var(--text-muted)]">
+                              Tip: type <code className="font-mono">+ 200</code> to add
+                            </div>
+                          )
+                        )}
                       </div>
                     </div>
 
@@ -380,7 +418,14 @@ export function EntrySection({
               );
             }
 
-            return (
+            const addPreview = hasMathOperator(newAmount)
+    ? evaluateAmountExpression(newAmount)
+    : null;
+  const editPreview = hasMathOperator(editAmount)
+    ? evaluateAmountExpression(editAmount)
+    : null;
+
+  return (
               <li
                 key={entry.id}
                 className="group flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--surface-subtle)]/50 sm:px-5"

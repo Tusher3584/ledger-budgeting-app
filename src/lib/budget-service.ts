@@ -3,6 +3,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import type {
   BigExpense,
   BudgetEntry,
+  BudgetKind,
   BudgetMonth,
   BudgetMonthWithTotals,
   EntryType,
@@ -33,7 +34,9 @@ function readLocalMonths(): BudgetMonth[] {
     const raw = window.localStorage.getItem(LOCAL_MONTHS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.map((m) => ({ ...m, kind: m.kind === "actual" ? "actual" : "planned" }))
+      : [];
   } catch {
     return [];
   }
@@ -87,10 +90,13 @@ function hydrateMonth(
 
 export async function fetchMonthsWithTotals(
   mode: StorageMode,
-  userId: string
+  userId: string,
+  kind: BudgetKind = "planned"
 ): Promise<BudgetMonthWithTotals[]> {
   if (mode === "local-preview") {
-    const months = sortMonthsDesc(readLocalMonths());
+    const months = sortMonthsDesc(
+      readLocalMonths().filter((m) => m.kind === kind)
+    );
     const entries = readLocalEntries();
     return months.map((m) => hydrateMonth(m, entries));
   }
@@ -105,6 +111,7 @@ export async function fetchMonthsWithTotals(
       .from("months")
       .select("*")
       .eq("user_id", userId)
+      .eq("kind", kind)
       .order("year", { ascending: false })
       .order("month", { ascending: false }),
     supabase
@@ -124,6 +131,56 @@ export async function fetchMonthsWithTotals(
   }));
 
   return months.map((m) => hydrateMonth(m, entries));
+}
+
+export async function fetchMonthByPeriod(
+  mode: StorageMode,
+  userId: string,
+  kind: BudgetKind,
+  month: number,
+  year: number
+): Promise<BudgetMonthWithTotals | null> {
+  if (mode === "local-preview") {
+    const found = readLocalMonths().find(
+      (m) => m.kind === kind && m.month === month && m.year === year
+    );
+    if (!found) return null;
+    const entries = readLocalEntries().filter((e) => e.month_id === found.id);
+    return hydrateMonth(found, entries);
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { data: monthRow, error: monthErr } = await supabase
+    .from("months")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("kind", kind)
+    .eq("month", month)
+    .eq("year", year)
+    .maybeSingle();
+
+  if (monthErr) throw new Error(monthErr.message);
+  if (!monthRow) return null;
+
+  const { data: entriesData, error: entriesErr } = await supabase
+    .from("entries")
+    .select("*")
+    .eq("month_id", monthRow.id)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: true });
+
+  if (entriesErr) throw new Error(entriesErr.message);
+
+  const entries = ((entriesData ?? []) as BudgetEntry[]).map((e) => ({
+    ...e,
+    amount: Number(e.amount),
+  }));
+
+  return hydrateMonth(monthRow as BudgetMonth, entries);
 }
 
 export async function fetchMonthById(
@@ -174,11 +231,14 @@ export async function createMonth(
   mode: StorageMode,
   userId: string,
   month: number,
-  year: number
+  year: number,
+  kind: BudgetKind = "planned"
 ): Promise<BudgetMonth> {
   if (mode === "local-preview") {
     const months = readLocalMonths();
-    const exists = months.some((m) => m.month === month && m.year === year);
+    const exists = months.some(
+      (m) => m.kind === kind && m.month === month && m.year === year
+    );
     if (exists) {
       throw new DuplicateMonthError(month, year);
     }
@@ -186,6 +246,7 @@ export async function createMonth(
     const created: BudgetMonth = {
       id: generateLocalId(),
       user_id: userId,
+      kind,
       month,
       year,
       created_at: now,
@@ -202,7 +263,7 @@ export async function createMonth(
 
   const { data, error } = await supabase
     .from("months")
-    .insert({ user_id: userId, month, year })
+    .insert({ user_id: userId, kind, month, year })
     .select("*")
     .single();
 
@@ -225,8 +286,14 @@ export async function updateMonth(
 ): Promise<BudgetMonth> {
   if (mode === "local-preview") {
     const months = readLocalMonths();
+    const current = months.find((m) => m.id === monthId);
+    if (!current) throw new Error("Month not found.");
     const duplicate = months.some(
-      (m) => m.id !== monthId && m.month === month && m.year === year
+      (m) =>
+        m.id !== monthId &&
+        m.kind === current.kind &&
+        m.month === month &&
+        m.year === year
     );
     if (duplicate) {
       throw new DuplicateMonthError(month, year);
@@ -427,7 +494,8 @@ export async function addEntriesToMonths(
   mode: StorageMode,
   userId: string,
   items: BulkEntryInput[],
-  periods: TargetPeriod[]
+  periods: TargetPeriod[],
+  kind: BudgetKind = "planned"
 ): Promise<BulkAddResult> {
   if (items.length === 0 || periods.length === 0) {
     return { monthsCreated: 0, monthsAffected: 0, entriesAdded: 0 };
@@ -444,7 +512,9 @@ export async function addEntriesToMonths(
     const existingMonths = readLocalMonths();
     const monthByKey = new Map<string, BudgetMonth>();
     for (const m of existingMonths) {
-      monthByKey.set(`${m.year}-${m.month}`, m);
+      if (m.kind === kind) {
+        monthByKey.set(`${m.year}-${m.month}`, m);
+      }
     }
 
     const now = new Date().toISOString();
@@ -458,6 +528,7 @@ export async function addEntriesToMonths(
         found = {
           id: generateLocalId(),
           user_id: userId,
+          kind,
           year: p.year,
           month: p.month,
           created_at: now,
@@ -507,7 +578,8 @@ export async function addEntriesToMonths(
   const { data: existingData, error: fetchError } = await supabase
     .from("months")
     .select("*")
-    .eq("user_id", userId);
+    .eq("user_id", userId)
+    .eq("kind", kind);
 
   if (fetchError) throw new Error(fetchError.message);
 
@@ -527,6 +599,7 @@ export async function addEntriesToMonths(
       .insert(
         missingPeriods.map((p) => ({
           user_id: userId,
+          kind,
           year: p.year,
           month: p.month,
         }))

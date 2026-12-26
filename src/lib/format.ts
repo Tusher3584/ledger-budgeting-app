@@ -77,6 +77,39 @@ export function calculateMonthTotals(entries: BudgetEntry[]): {
   };
 }
 
+/**
+ * Safely evaluates simple addition/subtraction amount expressions like:
+ *  "100 + 200" -> 300
+ *  "500 - 50 + 25" -> 475
+ *  "12,500" -> 12500
+ * Returns null if the input is not a valid numeric expression.
+ */
+export function evaluateAmountExpression(raw: string): number | null {
+  const cleaned = raw.replace(/,/g, "").replace(/\s+/g, "");
+  if (!cleaned) return null;
+
+  // Only allow digits, decimal points, + and -
+  if (!/^[0-9.+-]+$/.test(cleaned)) return null;
+
+  const tokens = cleaned.match(/[+-]?[0-9]*\.?[0-9]+/g);
+  if (!tokens || tokens.join("") !== cleaned) return null;
+
+  let totalCents = 0;
+  for (const token of tokens) {
+    const val = Number(token);
+    if (!Number.isFinite(val)) return null;
+    totalCents += Math.round(val * 100);
+  }
+
+  return totalCents / 100;
+}
+
+export function hasMathOperator(raw: string): boolean {
+  const trimmed = raw.trim();
+  // Contains + or - after the first character
+  return trimmed.length > 1 && /[+-]/.test(trimmed.slice(1));
+}
+
 export function validateEntryInput(
   rawName: string,
   rawAmount: string
@@ -91,14 +124,13 @@ export function validateEntryInput(
     return { valid: false, error: "Name must be 80 characters or fewer." };
   }
 
-  const cleaned = rawAmount.replace(/,/g, "").trim();
-  if (!cleaned) {
+  if (!rawAmount.trim()) {
     return { valid: false, error: "Please enter an amount." };
   }
 
-  const parsed = Number(cleaned);
-  if (!Number.isFinite(parsed) || parsed <= 0) {
-    return { valid: false, error: "Amount must be a positive number." };
+  const parsed = evaluateAmountExpression(rawAmount);
+  if (parsed === null || !Number.isFinite(parsed) || parsed <= 0) {
+    return { valid: false, error: "Amount must be a positive number (e.g. 300 or 100 + 200)." };
   }
 
   const amount = roundCurrency(parsed);

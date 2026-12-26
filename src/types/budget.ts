@@ -1,4 +1,5 @@
 export type EntryType = "income" | "expense";
+export type BudgetKind = "planned" | "actual";
 
 export interface BudgetEntry {
   id: string;
@@ -14,6 +15,7 @@ export interface BudgetEntry {
 export interface BudgetMonth {
   id: string;
   user_id: string;
+  kind: BudgetKind;
   year: number;
   month: number; // 1-12
   created_at: string;

@@ -1,19 +1,22 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Cloud, CloudOff, LogOut, Moon, Sun, Wallet } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { useTheme } from "@/components/ThemeProvider";
 
 export function AppHeader() {
+  const pathname = usePathname();
   const { theme, toggleTheme } = useTheme();
   const { isConfigured, userEmail, isAuthenticated, signOut } = useAuth();
+  const isActualRoute = pathname.startsWith("/actual");
 
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
         <Link
-          href="/"
+          href={isActualRoute ? "/actual" : "/"}
           className="group flex items-center gap-2.5 focus:outline-none"
         >
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent)] text-[var(--accent-text)] transition-transform duration-150 group-hover:scale-[1.03]">
@@ -23,6 +26,34 @@ export function AppHeader() {
             Ledger
           </span>
         </Link>
+
+        {isAuthenticated && (
+          <nav
+            aria-label="Budget mode"
+            className="flex items-center rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5"
+          >
+            <Link
+              href="/"
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                !isActualRoute
+                  ? "bg-[var(--accent)] text-[var(--accent-text)] shadow-xs"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+              }`}
+            >
+              Planned
+            </Link>
+            <Link
+              href="/actual"
+              className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                isActualRoute
+                  ? "bg-[var(--accent)] text-[var(--accent-text)] shadow-xs"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text)]"
+              }`}
+            >
+              Actual
+            </Link>
+          </nav>
+        )}
 
         <div className="flex items-center gap-2">
           {isAuthenticated && (

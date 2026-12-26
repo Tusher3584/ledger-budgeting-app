@@ -15,11 +15,13 @@ import { useToast } from "@/components/ToastProvider";
 import { EntrySection } from "@/components/EntrySection";
 import { MonthModal } from "@/components/MonthModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { DiscrepancyCard } from "@/components/DiscrepancyCard";
 import {
   createEntry,
   deleteEntry,
   deleteMonth,
   fetchMonthById,
+  fetchMonthByPeriod,
   fetchMonthsWithTotals,
   updateEntry,
   updateMonth,
@@ -32,15 +34,23 @@ import {
 } from "@/lib/format";
 import type {
   BudgetEntry,
+  BudgetKind,
   BudgetMonthWithTotals,
   EntryType,
 } from "@/types/budget";
 
 interface MonthDetailViewProps {
   monthId: string;
+  kind?: BudgetKind;
 }
 
-export function MonthDetailView({ monthId }: MonthDetailViewProps) {
+export function MonthDetailView({
+  monthId,
+  kind = "planned",
+}: MonthDetailViewProps) {
+  const isActual = kind === "actual";
+  const dashboardPath = isActual ? "/actual" : "/";
+
   const router = useRouter();
   const { storageMode, userId } = useAuth();
   const { showToast } = useToast();
@@ -48,6 +58,8 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
   const [monthData, setMonthData] = useState<BudgetMonthWithTotals | null>(
     null
   );
+  const [plannedMonth, setPlannedMonth] =
+    useState<BudgetMonthWithTotals | null>(null);
   const [allMonths, setAllMonths] = useState<
     Array<{ id: string; month: number; year: number }>
   >([]);
@@ -68,15 +80,28 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
     try {
       const [current, all] = await Promise.all([
         fetchMonthById(storageMode, userId, monthId),
-        fetchMonthsWithTotals(storageMode, userId),
+        fetchMonthsWithTotals(storageMode, userId, kind),
       ]);
       setAllMonths(all.map((m) => ({ id: m.id, month: m.month, year: m.year })));
       if (!current) {
         setNotFound(true);
         setMonthData(null);
+        setPlannedMonth(null);
       } else {
         setNotFound(false);
         setMonthData(current);
+        if (isActual) {
+          const matched = await fetchMonthByPeriod(
+            storageMode,
+            userId,
+            "planned",
+            current.month,
+            current.year
+          ).catch(() => null);
+          setPlannedMonth(matched);
+        } else {
+          setPlannedMonth(null);
+        }
       }
     } catch (err) {
       setError(
@@ -85,7 +110,7 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
     } finally {
       setLoading(false);
     }
-  }, [storageMode, userId, monthId]);
+  }, [storageMode, userId, monthId, kind, isActual]);
 
   useEffect(() => {
     loadData();
@@ -197,6 +222,16 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
     );
     setEditMonthOpen(false);
     showToast(`Updated to ${formatMonthYear(month, year)}`);
+    if (isActual) {
+      const matched = await fetchMonthByPeriod(
+        storageMode,
+        userId,
+        "planned",
+        updated.month,
+        updated.year
+      ).catch(() => null);
+      setPlannedMonth(matched);
+    }
   };
 
   const handleConfirmDeleteMonth = async () => {
@@ -206,7 +241,7 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
       const label = formatMonthYear(monthData.month, monthData.year);
       await deleteMonth(storageMode, userId, monthData.id);
       showToast(`Deleted ${label}`);
-      router.push("/");
+      router.push(dashboardPath);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Could not delete month.",
@@ -237,7 +272,7 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
           This monthly budget may have been deleted or does not exist.
         </p>
         <Link
-          href="/"
+          href={dashboardPath}
           className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-medium text-[var(--accent-text)] hover:bg-[var(--accent-hover)]"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -282,11 +317,11 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
       {/* Top Navigation & Title */}
       <div className="mb-6">
         <Link
-          href="/"
+          href={dashboardPath}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          All Months
+          {isActual ? "All Actual Months" : "All Planned Months"}
         </Link>
 
         <div className="mt-2.5 flex items-center justify-between gap-3">
@@ -294,6 +329,9 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
             <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-[26px]">
               {label}
             </h1>
+            <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
+              {isActual ? "Actual" : "Planned"}
+            </span>
             {current && (
               <span className="rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
                 Current
@@ -384,12 +422,21 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
         </div>
       </section>
 
+      {/* Planned vs Actual Discrepancy (on Actual month pages) */}
+      {isActual && (
+        <DiscrepancyCard
+          actualMonth={monthData}
+          plannedMonth={plannedMonth}
+        />
+      )}
+
       {/* Income & Expenses Sections */}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
         <EntrySection
           type="income"
           entries={incomeEntries}
           total={totals.totalIncome}
+          allowMathHint={isActual}
           onAdd={(name, amount) => handleAddEntry("income", name, amount)}
           onUpdate={handleUpdateEntry}
           onRequestDelete={setDeletingEntry}
@@ -399,6 +446,7 @@ export function MonthDetailView({ monthId }: MonthDetailViewProps) {
           type="expense"
           entries={expenseEntries}
           total={totals.totalExpenses}
+          allowMathHint={isActual}
           onAdd={(name, amount) => handleAddEntry("expense", name, amount)}
           onUpdate={handleUpdateEntry}
           onRequestDelete={setDeletingEntry}

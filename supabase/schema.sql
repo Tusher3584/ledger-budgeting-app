@@ -12,15 +12,16 @@ begin
 end;
 $$;
 
--- 2. Monthly budgets table
+-- 2. Monthly budgets table (supports both 'planned' and 'actual' dashboards)
 create table if not exists public.months (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null default 'planned' check (kind in ('planned', 'actual')),
   year integer not null check (year >= 2000 and year <= 2100),
   month integer not null check (month >= 1 and month <= 12),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  constraint months_user_year_month_unique unique (user_id, year, month)
+  constraint months_user_kind_year_month_unique unique (user_id, kind, year, month)
 );
 
 -- 3. Income and expense entries table

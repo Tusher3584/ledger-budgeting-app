@@ -36,14 +36,24 @@ import {
   type TargetPeriod,
 } from "@/lib/budget-service";
 import { formatMonthYear, formatTaka, isCurrentMonth } from "@/lib/format";
-import type { BigExpense, BudgetMonthWithTotals } from "@/types/budget";
+import type { BigExpense, BudgetKind, BudgetMonthWithTotals } from "@/types/budget";
 
-export function DashboardView() {
+interface DashboardViewProps {
+  kind?: BudgetKind;
+}
+
+export function DashboardView({ kind = "planned" }: DashboardViewProps) {
+  const isActual = kind === "actual";
+  const detailBasePath = isActual ? "/actual" : "/month";
+
   const router = useRouter();
   const { storageMode, userId } = useAuth();
   const { showToast } = useToast();
 
   const [months, setMonths] = useState<BudgetMonthWithTotals[]>([]);
+  const [plannedByPeriod, setPlannedByPeriod] = useState<
+    Record<string, BudgetMonthWithTotals>
+  >({});
   const [bigExpenses, setBigExpenses] = useState<BigExpense[]>([]);
   const [bigExpensesError, setBigExpensesError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,8 +74,8 @@ export function DashboardView() {
     setError(null);
     setBigExpensesError(null);
     try {
-      const [monthsData, bigResult] = await Promise.all([
-        fetchMonthsWithTotals(storageMode, userId),
+      const [monthsData, bigResult, plannedData] = await Promise.all([
+        fetchMonthsWithTotals(storageMode, userId, kind),
         fetchBigExpenses(storageMode, userId)
           .then((data) => ({ data, err: null as string | null }))
           .catch((e) => ({
@@ -75,10 +85,22 @@ export function DashboardView() {
                 ? e.message
                 : "Could not load big expenses.",
           })),
+        isActual
+          ? fetchMonthsWithTotals(storageMode, userId, "planned").catch(
+              () => [] as BudgetMonthWithTotals[]
+            )
+          : Promise.resolve([] as BudgetMonthWithTotals[]),
       ]);
       setMonths(monthsData);
       setBigExpenses(bigResult.data);
       setBigExpensesError(bigResult.err);
+      if (isActual) {
+        const map: Record<string, BudgetMonthWithTotals> = {};
+        for (const p of plannedData) {
+          map[`${p.year}-${p.month}`] = p;
+        }
+        setPlannedByPeriod(map);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load monthly budgets."
@@ -86,7 +108,7 @@ export function DashboardView() {
     } finally {
       setLoading(false);
     }
-  }, [storageMode, userId]);
+  }, [storageMode, userId, kind, isActual]);
 
   useEffect(() => {
     loadMonths();
@@ -94,10 +116,10 @@ export function DashboardView() {
 
   const handleCreateMonth = async (month: number, year: number) => {
     if (!userId) return;
-    const created = await createMonth(storageMode, userId, month, year);
+    const created = await createMonth(storageMode, userId, month, year, kind);
     setCreateOpen(false);
     showToast(`Created ${formatMonthYear(month, year)}`);
-    router.push(`/month/${created.id}`);
+    router.push(`${detailBasePath}/${created.id}`);
   };
 
   const handleRepeatEntries = async (
@@ -105,7 +127,13 @@ export function DashboardView() {
     periods: TargetPeriod[]
   ) => {
     if (!userId) return;
-    const result = await addEntriesToMonths(storageMode, userId, items, periods);
+    const result = await addEntriesToMonths(
+      storageMode,
+      userId,
+      items,
+      periods,
+      kind
+    );
     setRepeatOpen(false);
     const entryLabel = items.length === 1 ? `"${items[0].name}"` : `${items.length} entries`;
     const monthLabel =
@@ -222,11 +250,12 @@ export function DashboardView() {
             </span>
           </div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)]">
-            No monthly budgets yet
+            {isActual ? "No actual months yet" : "No monthly budgets yet"}
           </h1>
           <p className="mt-2 max-w-sm text-sm leading-relaxed text-[var(--text-secondary)]">
-            Create your first monthly budget to record income sources, track
-            expenses, and see your remaining balance automatically.
+            {isActual
+              ? "Track your real daily income and expenses here. Edit any entry with + amount (like 100 + 200) and compare against your Planned budget."
+              : "Create your first monthly budget to record income sources, track expenses, and see your remaining balance automatically."}
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -265,11 +294,12 @@ export function DashboardView() {
           <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <h1 className="text-2xl font-semibold tracking-tight text-[var(--text)]">
-                Monthly Budgets
+                {isActual ? "Actual Spending" : "Planned Budgets"}
               </h1>
               <p className="mt-1 text-sm text-[var(--text-muted)]">
                 {months.length} {months.length === 1 ? "month" : "months"}{" "}
                 recorded
+                {isActual ? " · Compare against your planned estimates" : ""}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -317,6 +347,14 @@ export function DashboardView() {
             {months.map((m) => {
               const current = isCurrentMonth(m.month, m.year);
               const isNegative = m.remainingBalance < 0;
+              const matchedPlanned = isActual
+                ? plannedByPeriod[`${m.year}-${m.month}`]
+                : undefined;
+              const remainingDiff = matchedPlanned
+                ? Math.round(
+                    (m.remainingBalance - matchedPlanned.remainingBalance) * 100
+                  ) / 100
+                : null;
 
               return (
                 <div
@@ -328,7 +366,7 @@ export function DashboardView() {
                   }`}
                 >
                   <Link
-                    href={`/month/${m.id}`}
+                    href={`${detailBasePath}/${m.id}`}
                     className="flex flex-1 flex-col p-5 focus:outline-none"
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -358,6 +396,22 @@ export function DashboardView() {
                       >
                         {formatTaka(m.remainingBalance)}
                       </div>
+                      {remainingDiff !== null && (
+                        <div
+                          className={`tabular-nums mt-1 text-[11px] font-medium ${
+                            remainingDiff > 0
+                              ? "text-[var(--income)]"
+                              : remainingDiff < 0
+                                ? "text-[var(--expense)]"
+                                : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          vs Planned:{" "}
+                          {remainingDiff > 0
+                            ? `+${formatTaka(remainingDiff)}`
+                            : formatTaka(remainingDiff)}
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-5 grid grid-cols-2 gap-3 border-t border-[var(--border)] pt-3.5">
