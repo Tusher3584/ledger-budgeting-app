@@ -27,4 +27,13 @@ export interface BudgetMonthWithTotals extends BudgetMonth {
   remainingBalance: number;
 }
 
+export interface BigExpense {
+  id: string;
+  user_id: string;
+  name: string;
+  amount: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export type StorageMode = "supabase" | "local-preview";

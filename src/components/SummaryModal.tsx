@@ -8,6 +8,9 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Minus,
+  Package,
+  RotateCcw,
   TrendingDown,
   TrendingUp,
   X,
@@ -17,11 +20,12 @@ import {
   formatMonthYear,
   formatTaka,
 } from "@/lib/format";
-import type { BudgetMonthWithTotals } from "@/types/budget";
+import type { BigExpense, BudgetMonthWithTotals } from "@/types/budget";
 
 interface SummaryModalProps {
   open: boolean;
   months: BudgetMonthWithTotals[];
+  bigExpenses: BigExpense[];
   onClose: () => void;
 }
 
@@ -44,12 +48,20 @@ function periodKey(year: number, month: number): string {
   return `${year}-${month}`;
 }
 
-export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
+export function SummaryModal({
+  open,
+  months,
+  bigExpenses,
+  onClose,
+}: SummaryModalProps) {
   const now = new Date();
   const currentYear = now.getFullYear();
 
   const [viewYear, setViewYear] = useState<number>(currentYear);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [subtractedBigIds, setSubtractedBigIds] = useState<Set<string>>(
+    new Set()
+  );
   const [breakdownTab, setBreakdownTab] = useState<"months" | "items">("months");
   const [copied, setCopied] = useState(false);
 
@@ -79,6 +91,7 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
       (inDefaultYear.length > 0 ? inDefaultYear : months).map((m) => m.id)
     );
     setSelectedIds(initial);
+    setSubtractedBigIds(new Set());
     setBreakdownTab("months");
     setCopied(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -97,6 +110,18 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
     return sortedChronological.filter((m) => selectedIds.has(m.id));
   }, [sortedChronological, selectedIds]);
 
+  const subtractedBigExpenses = useMemo(() => {
+    return bigExpenses.filter((b) => subtractedBigIds.has(b.id));
+  }, [bigExpenses, subtractedBigIds]);
+
+  const allBigExpensesTotal = useMemo(() => {
+    let cents = 0;
+    for (const b of bigExpenses) {
+      cents += Math.round(Number(b.amount) * 100);
+    }
+    return cents / 100;
+  }, [bigExpenses]);
+
   const summary = useMemo(() => {
     let incomeCents = 0;
     let expenseCents = 0;
@@ -106,9 +131,17 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
       expenseCents += Math.round(m.totalExpenses * 100);
     }
 
+    let bigExpenseCents = 0;
+    for (const b of subtractedBigExpenses) {
+      bigExpenseCents += Math.round(Number(b.amount) * 100);
+    }
+
     const totalIncome = incomeCents / 100;
     const totalExpenses = expenseCents / 100;
     const remainingBalance = (incomeCents - expenseCents) / 100;
+    const subtractedBigTotal = bigExpenseCents / 100;
+    const adjustedExpenses = (expenseCents + bigExpenseCents) / 100;
+    const adjustedRemaining = (incomeCents - expenseCents - bigExpenseCents) / 100;
     const count = selectedMonths.length;
 
     const avgIncome = count > 0 ? totalIncome / count : 0;
@@ -116,7 +149,10 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
     const avgRemaining = count > 0 ? remainingBalance / count : 0;
     const savingsRate =
       incomeCents > 0
-        ? Math.round(((incomeCents - expenseCents) / incomeCents) * 1000) / 10
+        ? Math.round(
+            ((incomeCents - expenseCents - bigExpenseCents) / incomeCents) *
+              1000
+          ) / 10
         : null;
 
     let bestSavingsMonth: BudgetMonthWithTotals | null = null;
@@ -139,6 +175,9 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
       totalIncome,
       totalExpenses,
       remainingBalance,
+      subtractedBigTotal,
+      adjustedExpenses,
+      adjustedRemaining,
       avgIncome,
       avgExpenses,
       avgRemaining,
@@ -146,7 +185,7 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
       bestSavingsMonth,
       highestExpenseMonth,
     };
-  }, [selectedMonths]);
+  }, [selectedMonths, subtractedBigExpenses]);
 
   const groupedItems = useMemo(() => {
     const incomeMap = new Map<string, { name: string; cents: number; count: number }>();
@@ -219,6 +258,26 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
     setSelectedIds(new Set());
   };
 
+  const toggleBigExpense = (id: string) => {
+    setSubtractedBigIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const subtractAllBigExpenses = () => {
+    setSubtractedBigIds(new Set(bigExpenses.map((b) => b.id)));
+  };
+
+  const undoAllBigExpenses = () => {
+    setSubtractedBigIds(new Set());
+  };
+
   const handleCopySummary = async () => {
     if (selectedMonths.length === 0) return;
 
@@ -230,15 +289,28 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
             selectedMonths[selectedMonths.length - 1].year
           )} (${selectedMonths.length} months)`;
 
+    const hasBigSubtracted = summary.subtractedBigTotal > 0;
+
     const lines: string[] = [
       `Ledger Budget Summary — ${rangeLabel}`,
       "----------------------------------------",
       `Total Income:      ${formatTaka(summary.totalIncome)}`,
-      `Total Expenses:    ${formatTaka(summary.totalExpenses)}`,
-      `Remaining Balance: ${formatTaka(summary.remainingBalance)}${
-        summary.savingsRate !== null ? ` (${summary.savingsRate}% saved)` : ""
-      }`,
+      `Monthly Expenses:  ${formatTaka(summary.totalExpenses)}`,
     ];
+
+    if (hasBigSubtracted) {
+      lines.push(
+        `Big Expenses:      −${formatTaka(summary.subtractedBigTotal)}`,
+        `Total Expenses:    ${formatTaka(summary.adjustedExpenses)}`,
+        `Remaining Balance: ${formatTaka(summary.adjustedRemaining)} (Before big expenses: ${formatTaka(summary.remainingBalance)})`
+      );
+    } else {
+      lines.push(
+        `Remaining Balance: ${formatTaka(summary.remainingBalance)}${
+          summary.savingsRate !== null ? ` (${summary.savingsRate}% saved)` : ""
+        }`
+      );
+    }
 
     if (selectedMonths.length > 1) {
       lines.push(
@@ -251,6 +323,13 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
         `Best Savings:      ${formatMonthYear(summary.bestSavingsMonth.month, summary.bestSavingsMonth.year)} (${formatTaka(summary.bestSavingsMonth.remainingBalance)})`,
         `Highest Expenses:  ${formatMonthYear(summary.highestExpenseMonth.month, summary.highestExpenseMonth.year)} (${formatTaka(summary.highestExpenseMonth.totalExpenses)})`
       );
+    }
+
+    if (hasBigSubtracted) {
+      lines.push("", "Subtracted Big Expenses:");
+      for (const b of subtractedBigExpenses) {
+        lines.push(`- ${b.name}: −${formatTaka(b.amount)}`);
+      }
     }
 
     lines.push("", "Monthly Breakdown:");
@@ -292,7 +371,7 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
           .join(",")
       ),
       [
-        "TOTAL",
+        "MONTHS SUBTOTAL",
         summary.totalIncome,
         summary.totalExpenses,
         summary.remainingBalance,
@@ -300,6 +379,26 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
         .map(escapeCsv)
         .join(","),
     ];
+
+    if (summary.subtractedBigTotal > 0) {
+      for (const b of subtractedBigExpenses) {
+        rows.push(
+          [`Big Expense: ${b.name}`, 0, b.amount, -b.amount]
+            .map(escapeCsv)
+            .join(",")
+        );
+      }
+      rows.push(
+        [
+          "FINAL TOTAL (AFTER BIG EXPENSES)",
+          summary.totalIncome,
+          summary.adjustedExpenses,
+          summary.adjustedRemaining,
+        ]
+          .map(escapeCsv)
+          .join(",")
+      );
+    }
 
     // Add UTF-8 BOM so Excel opens cleanly
     const csvContent = "\uFEFF" + rows.join("\r\n");
@@ -320,7 +419,11 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
   };
 
   const savedInViewYear = months.filter((m) => m.year === viewYear).length;
-  const isNegative = summary.remainingBalance < 0;
+  const hasBigSubtracted = summary.subtractedBigTotal > 0;
+  const displayedRemaining = hasBigSubtracted
+    ? summary.adjustedRemaining
+    : summary.remainingBalance;
+  const isNegative = displayedRemaining < 0;
 
   return (
     <div
@@ -502,12 +605,23 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
                     Total Expenses
                   </div>
                   <div className="tabular-nums mt-1 text-xl font-semibold tracking-tight text-[var(--expense)]">
-                    {formatTaka(summary.totalExpenses)}
+                    {formatTaka(
+                      hasBigSubtracted
+                        ? summary.adjustedExpenses
+                        : summary.totalExpenses
+                    )}
                   </div>
-                  {selectedMonths.length > 1 && (
+                  {hasBigSubtracted ? (
                     <div className="tabular-nums mt-1 text-[11px] text-[var(--text-muted)]">
-                      Avg {formatTaka(summary.avgExpenses)} / mo
+                      Months {formatTaka(summary.totalExpenses)} + Big{" "}
+                      {formatTaka(summary.subtractedBigTotal)}
                     </div>
+                  ) : (
+                    selectedMonths.length > 1 && (
+                      <div className="tabular-nums mt-1 text-[11px] text-[var(--text-muted)]">
+                        Avg {formatTaka(summary.avgExpenses)} / mo
+                      </div>
+                    )
                   )}
                 </div>
 
@@ -520,7 +634,9 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-[var(--text-secondary)]">
-                      Remaining Balance
+                      {hasBigSubtracted
+                        ? "Remaining (Adjusted)"
+                        : "Remaining Balance"}
                     </span>
                     {summary.savingsRate !== null && (
                       <span
@@ -542,15 +658,116 @@ export function SummaryModal({ open, months, onClose }: SummaryModalProps) {
                         : "text-[var(--text)]"
                     }`}
                   >
-                    {formatTaka(summary.remainingBalance)}
+                    {formatTaka(displayedRemaining)}
                   </div>
-                  {selectedMonths.length > 1 && (
+                  {hasBigSubtracted ? (
                     <div className="tabular-nums mt-1 text-[11px] text-[var(--text-muted)]">
-                      Avg {formatTaka(summary.avgRemaining)} / mo
+                      Before big: {formatTaka(summary.remainingBalance)} (−
+                      {formatTaka(summary.subtractedBigTotal)})
                     </div>
+                  ) : (
+                    selectedMonths.length > 1 && (
+                      <div className="tabular-nums mt-1 text-[11px] text-[var(--text-muted)]">
+                        Avg {formatTaka(summary.avgRemaining)} / mo
+                      </div>
+                    )
                   )}
                 </div>
               </div>
+
+              {/* Optional Big Expenses Subtraction Panel */}
+              {bigExpenses.length > 0 && (
+                <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
+                    <div className="flex items-center gap-2">
+                      <Package className="h-3.5 w-3.5 text-[var(--expense)]" />
+                      <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                        Big Expenses
+                      </span>
+                      <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+                        {hasBigSubtracted
+                          ? `−${formatTaka(summary.subtractedBigTotal)} subtracted`
+                          : `${formatTaka(allBigExpensesTotal)} not subtracted`}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {subtractedBigExpenses.length < bigExpenses.length && (
+                        <button
+                          type="button"
+                          onClick={subtractAllBigExpenses}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                        >
+                          <Minus className="h-3 w-3" />
+                          Subtract All
+                        </button>
+                      )}
+                      {hasBigSubtracted && (
+                        <button
+                          type="button"
+                          onClick={undoAllBigExpenses}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--expense-border)] bg-[var(--expense-bg)] px-2 py-1 text-[11px] font-medium text-[var(--expense)] transition-colors hover:opacity-85"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Undo All
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <ul className="divide-y divide-[var(--border)]">
+                    {bigExpenses.map((item) => {
+                      const isSubtracted = subtractedBigIds.has(item.id);
+                      return (
+                        <li
+                          key={item.id}
+                          className={`flex items-center justify-between gap-3 px-4 py-2 text-xs transition-colors ${
+                            isSubtracted ? "bg-[var(--expense-bg)]/50" : ""
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium text-[var(--text)]">
+                              {item.name}
+                            </span>
+                            {isSubtracted && (
+                              <span className="shrink-0 rounded-full bg-[var(--expense-bg)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--expense)]">
+                                Subtracted
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-3">
+                            <span className="tabular-nums font-semibold text-[var(--expense)]">
+                              {formatTaka(item.amount)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleBigExpense(item.id)}
+                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                isSubtracted
+                                  ? "border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-subtle)]"
+                                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-secondary)] hover:border-[var(--expense-border)] hover:bg-[var(--expense-bg)] hover:text-[var(--expense)]"
+                              }`}
+                            >
+                              {isSubtracted ? (
+                                <>
+                                  <RotateCcw className="h-3 w-3" />
+                                  Undo
+                                </>
+                              ) : (
+                                <>
+                                  <Minus className="h-3 w-3" />
+                                  Subtract
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               {/* Highlights (when 2+ months selected) */}
               {summary.bestSavingsMonth && summary.highestExpenseMonth && (

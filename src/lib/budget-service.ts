@@ -1,6 +1,7 @@
 import { calculateMonthTotals, formatMonthYear } from "@/lib/format";
 import { getSupabaseClient } from "@/lib/supabase";
 import type {
+  BigExpense,
   BudgetEntry,
   BudgetMonth,
   BudgetMonthWithTotals,
@@ -10,6 +11,7 @@ import type {
 
 const LOCAL_MONTHS_KEY = "ledger_preview_months_v1";
 const LOCAL_ENTRIES_KEY = "ledger_preview_entries_v1";
+const LOCAL_BIG_EXPENSES_KEY = "ledger_preview_big_expenses_v1";
 
 export class DuplicateMonthError extends Error {
   constructor(month: number, year: number) {
@@ -574,4 +576,153 @@ export async function addEntriesToMonths(
     monthsAffected: uniquePeriods.length,
     entriesAdded: rowsToInsert.length,
   };
+}
+
+function readLocalBigExpenses(): BigExpense[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_BIG_EXPENSES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((e) => ({ ...e, amount: Number(e.amount) }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalBigExpenses(items: BigExpense[]): void {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(LOCAL_BIG_EXPENSES_KEY, JSON.stringify(items));
+}
+
+export async function fetchBigExpenses(
+  mode: StorageMode,
+  userId: string
+): Promise<BigExpense[]> {
+  if (mode === "local-preview") {
+    return readLocalBigExpenses().sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { data, error } = await supabase
+    .from("big_expenses")
+    .select("*")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (error) throw new Error(error.message);
+
+  return ((data ?? []) as BigExpense[]).map((item) => ({
+    ...item,
+    amount: Number(item.amount),
+  }));
+}
+
+export async function createBigExpense(
+  mode: StorageMode,
+  userId: string,
+  name: string,
+  amount: number
+): Promise<BigExpense> {
+  if (mode === "local-preview") {
+    const items = readLocalBigExpenses();
+    const now = new Date().toISOString();
+    const created: BigExpense = {
+      id: generateLocalId(),
+      user_id: userId,
+      name,
+      amount,
+      created_at: now,
+      updated_at: now,
+    };
+    writeLocalBigExpenses([created, ...items]);
+    return created;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { data, error } = await supabase
+    .from("big_expenses")
+    .insert({ user_id: userId, name, amount })
+    .select("*")
+    .single();
+
+  if (error) throw new Error(error.message);
+  return { ...(data as BigExpense), amount: Number(data.amount) };
+}
+
+export async function updateBigExpense(
+  mode: StorageMode,
+  userId: string,
+  id: string,
+  name: string,
+  amount: number
+): Promise<BigExpense> {
+  if (mode === "local-preview") {
+    const items = readLocalBigExpenses();
+    const now = new Date().toISOString();
+    let updated: BigExpense | null = null;
+    const next = items.map((item) => {
+      if (item.id === id) {
+        updated = { ...item, name, amount, updated_at: now };
+        return updated;
+      }
+      return item;
+    });
+    if (!updated) throw new Error("Big expense not found.");
+    writeLocalBigExpenses(next);
+    return updated;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { data, error } = await supabase
+    .from("big_expenses")
+    .update({ name, amount })
+    .eq("id", id)
+    .eq("user_id", userId)
+    .select("*")
+    .single();
+
+  if (error) throw new Error(error.message);
+  return { ...(data as BigExpense), amount: Number(data.amount) };
+}
+
+export async function deleteBigExpense(
+  mode: StorageMode,
+  userId: string,
+  id: string
+): Promise<void> {
+  if (mode === "local-preview") {
+    const items = readLocalBigExpenses().filter((item) => item.id !== id);
+    writeLocalBigExpenses(items);
+    return;
+  }
+
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw new Error("Supabase is not configured.");
+  }
+
+  const { error } = await supabase
+    .from("big_expenses")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", userId);
+
+  if (error) throw new Error(error.message);
 }

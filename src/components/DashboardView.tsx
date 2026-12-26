@@ -9,6 +9,7 @@ import {
   CalendarPlus,
   CloudOff,
   Loader2,
+  Package,
   Pencil,
   Plus,
   Repeat,
@@ -19,18 +20,23 @@ import { useToast } from "@/components/ToastProvider";
 import { MonthModal } from "@/components/MonthModal";
 import { RepeatEntryModal } from "@/components/RepeatEntryModal";
 import { SummaryModal } from "@/components/SummaryModal";
+import { BigExpensesModal } from "@/components/BigExpensesModal";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   addEntriesToMonths,
+  createBigExpense,
   createMonth,
+  deleteBigExpense,
   deleteMonth,
+  fetchBigExpenses,
   fetchMonthsWithTotals,
+  updateBigExpense,
   updateMonth,
   type BulkEntryInput,
   type TargetPeriod,
 } from "@/lib/budget-service";
 import { formatMonthYear, formatTaka, isCurrentMonth } from "@/lib/format";
-import type { BudgetMonthWithTotals } from "@/types/budget";
+import type { BigExpense, BudgetMonthWithTotals } from "@/types/budget";
 
 export function DashboardView() {
   const router = useRouter();
@@ -38,12 +44,15 @@ export function DashboardView() {
   const { showToast } = useToast();
 
   const [months, setMonths] = useState<BudgetMonthWithTotals[]>([]);
+  const [bigExpenses, setBigExpenses] = useState<BigExpense[]>([]);
+  const [bigExpensesError, setBigExpensesError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [repeatOpen, setRepeatOpen] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [bigExpensesOpen, setBigExpensesOpen] = useState(false);
   const [editingMonth, setEditingMonth] =
     useState<BudgetMonthWithTotals | null>(null);
   const [deletingMonth, setDeletingMonth] =
@@ -53,9 +62,23 @@ export function DashboardView() {
   const loadMonths = useCallback(async () => {
     if (!userId) return;
     setError(null);
+    setBigExpensesError(null);
     try {
-      const data = await fetchMonthsWithTotals(storageMode, userId);
-      setMonths(data);
+      const [monthsData, bigResult] = await Promise.all([
+        fetchMonthsWithTotals(storageMode, userId),
+        fetchBigExpenses(storageMode, userId)
+          .then((data) => ({ data, err: null as string | null }))
+          .catch((e) => ({
+            data: [] as BigExpense[],
+            err:
+              e instanceof Error
+                ? e.message
+                : "Could not load big expenses.",
+          })),
+      ]);
+      setMonths(monthsData);
+      setBigExpenses(bigResult.data);
+      setBigExpensesError(bigResult.err);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load monthly budgets."
@@ -91,6 +114,41 @@ export function DashboardView() {
         : `${result.monthsAffected} months`;
     showToast(`Added ${entryLabel} to ${monthLabel}`);
     await loadMonths();
+  };
+
+  const handleAddBigExpense = async (name: string, amount: number) => {
+    if (!userId) return;
+    const created = await createBigExpense(storageMode, userId, name, amount);
+    setBigExpenses((prev) => [created, ...prev]);
+    setBigExpensesError(null);
+    showToast(`Added big expense "${created.name}"`);
+  };
+
+  const handleUpdateBigExpense = async (
+    id: string,
+    name: string,
+    amount: number
+  ) => {
+    if (!userId) return;
+    const updated = await updateBigExpense(
+      storageMode,
+      userId,
+      id,
+      name,
+      amount
+    );
+    setBigExpenses((prev) =>
+      prev.map((item) => (item.id === id ? updated : item))
+    );
+    showToast(`Updated "${updated.name}"`);
+  };
+
+  const handleDeleteBigExpense = async (id: string) => {
+    if (!userId) return;
+    const target = bigExpenses.find((item) => item.id === id);
+    await deleteBigExpense(storageMode, userId, id);
+    setBigExpenses((prev) => prev.filter((item) => item.id !== id));
+    showToast(target ? `Deleted "${target.name}"` : "Deleted big expense");
   };
 
   const handleUpdateMonth = async (month: number, year: number) => {
@@ -187,6 +245,19 @@ export function DashboardView() {
               <Repeat className="h-4 w-4" />
               Repeat Entry
             </button>
+            <button
+              type="button"
+              onClick={() => setBigExpensesOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)]"
+            >
+              <Package className="h-4 w-4" />
+              Big Expenses
+              {bigExpenses.length > 0 && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                  {bigExpenses.length}
+                </span>
+              )}
+            </button>
           </div>
         </section>
       ) : (
@@ -205,15 +276,28 @@ export function DashboardView() {
               <button
                 type="button"
                 onClick={() => setSummaryOpen(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
               >
                 <BarChart3 className="h-4 w-4" />
                 Summary
               </button>
               <button
                 type="button"
+                onClick={() => setBigExpensesOpen(true)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
+              >
+                <Package className="h-4 w-4" />
+                Big Expenses
+                {bigExpenses.length > 0 && (
+                  <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                    {bigExpenses.length}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => setRepeatOpen(true)}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-sm font-medium text-[var(--text)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface-subtle)] sm:flex-none sm:py-2"
               >
                 <Repeat className="h-4 w-4" />
                 Repeat Entry
@@ -345,7 +429,18 @@ export function DashboardView() {
       <SummaryModal
         open={summaryOpen}
         months={months}
+        bigExpenses={bigExpenses}
         onClose={() => setSummaryOpen(false)}
+      />
+
+      <BigExpensesModal
+        open={bigExpensesOpen}
+        items={bigExpenses}
+        loadError={bigExpensesError}
+        onAdd={handleAddBigExpense}
+        onUpdate={handleUpdateBigExpense}
+        onDelete={handleDeleteBigExpense}
+        onClose={() => setBigExpensesOpen(false)}
       />
 
       <MonthModal

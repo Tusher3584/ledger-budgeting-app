@@ -120,3 +120,46 @@ drop policy if exists "Users can delete their own entries" on public.entries;
 create policy "Users can delete their own entries"
   on public.entries for delete
   using (auth.uid() = user_id);
+
+-- 9. Standalone big expenses table (not tied to a single month)
+create table if not exists public.big_expenses (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null check (char_length(trim(name)) > 0),
+  amount numeric(14, 2) not null check (amount > 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_big_expenses_user_created
+  on public.big_expenses (user_id, created_at desc);
+
+drop trigger if exists trg_big_expenses_updated_at on public.big_expenses;
+create trigger trg_big_expenses_updated_at
+  before update on public.big_expenses
+  for each row execute function public.set_updated_at();
+
+grant select, insert, update, delete on public.big_expenses to authenticated;
+
+alter table public.big_expenses enable row level security;
+
+drop policy if exists "Users can view their own big expenses" on public.big_expenses;
+create policy "Users can view their own big expenses"
+  on public.big_expenses for select
+  using (auth.uid() = user_id);
+
+drop policy if exists "Users can insert their own big expenses" on public.big_expenses;
+create policy "Users can insert their own big expenses"
+  on public.big_expenses for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can update their own big expenses" on public.big_expenses;
+create policy "Users can update their own big expenses"
+  on public.big_expenses for update
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users can delete their own big expenses" on public.big_expenses;
+create policy "Users can delete their own big expenses"
+  on public.big_expenses for delete
+  using (auth.uid() = user_id);
